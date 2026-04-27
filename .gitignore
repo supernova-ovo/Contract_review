@@ -1,0 +1,7 @@
+.env
+*.xlsx
+.vscode/
+.qoder/
+ai_studio_code.py
+node_modules/
+dist/

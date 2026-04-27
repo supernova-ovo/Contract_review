@@ -1,0 +1,189 @@
+========================================
+Dify 代理模式改造完成总结
+========================================
+
+改造日期：2025-12-17
+改造目标：将项目从直接Dify API调用改造为Dify代理模式
+
+========================================
+改造内容
+========================================
+
+1. 新增文件
+   ✅ assets/js/difyProxyService.js (500行)
+      - Dify代理服务模块，提供与代理服务器的通信接口
+      - 支持设置用户ID和应用ID
+      - 实现消息发送、流式处理、会话管理等功能
+   
+   ✅ .env (16行)
+      - 环境配置文件
+      - 包含代理服务器地址、应用ID、超时配置等
+   
+   ✅ MIGRATION_GUIDE.md (230行)
+      - 详细的改造指南和使用说明
+
+2. 修改文件
+   ✅ index.html
+      - 添加difyProxyService.js的脚本引用
+      - 脚本加载顺序：difyProxyService.js -> index.js
+   
+   ✅ assets/js/index.js (1194行 -> 1234行)
+      - 移除硬编码的API Key和API地址
+      - 添加应用ID从URL参数的动态获取
+      - 修改auditContract函数使用代理服务
+      - 添加用户ID初始化和设置函数
+
+========================================
+主要改造点
+========================================
+
+1. API调用方式改造
+   改造前：直接调用 http://10.166.3.27:18380/v1
+   改造后：调用代理服务 https://test1.tepc.cn/jetopcms/KS/DifyWorkflowHandler.ashx
+
+2. 应用ID管理
+   改造前：硬编码在配置中
+   改造后：从URL参数动态传递（支持两种方式）
+   - 路径参数：http://localhost:5173/APP_ID
+   - 查询参数：http://localhost:5173/?id=APP_ID
+
+3. 用户ID管理
+   改造前：每次请求随机生成
+   改造后：应用启动时生成，保持会话一致性
+
+4. 请求格式标准化
+   所有代理请求遵循统一格式：
+   {
+     workflow_id: string,
+     endpoint: string,
+     http_method: string,
+     ... 其他参数
+   }
+
+========================================
+核心函数说明
+========================================
+
+difyProxyService.js 提供的接口：
+
+• setCurrentUserID(userID)
+  设置当前用户ID，用于所有API请求
+
+• setCurrentAppId(appId)
+  设置当前应用ID
+
+• getAppParameters(overrideAppId?)
+  获取应用配置参数（开场白、建议问题等）
+
+• fetchConversations(lastId?, limit?, overrideAppId?)
+  获取会话列表，支持分页
+
+• fetchConversationMessages(conversationId, overrideAppId?)
+  获取指定会话的历史消息
+
+• sendDifyMessage(query, inputs, conversationId, files, signal, onChunk, onCompleted, onError, overrideAppId)
+  发送消息并处理流式响应
+
+• stopDifyMessage(taskId, userId, overrideAppId?)
+  停止正在生成的消息
+
+• deleteConversation(conversationId, overrideAppId?)
+  删除指定会话
+
+• uploadFormFile(file, overrideAppId?)
+  上传表单文件
+
+========================================
+使用方式
+========================================
+
+启动应用时，通过URL传递应用ID：
+
+方式1 - 路径参数：
+http://localhost:5173/AC07D709-2708-83A5-B733-886F97356C97
+
+方式2 - 查询参数：
+http://localhost:5173/?id=AC07D709-2708-83A5-B733-886F97356C97
+
+应用启动时会自动：
+1. 解析URL中的应用ID
+2. 初始化用户ID（随机生成）
+3. 设置代理服务配置
+4. 输出初始化日志到控制台
+
+========================================
+改造优势
+========================================
+
+1. 安全性提升
+   ✅ API Key不再暴露在前端代码中
+   ✅ 敏感信息在后端代理服务统一管理
+
+2. 灵活性增强
+   ✅ 支持多应用ID动态切换，无需重新编译
+   ✅ 支持在运行时改变应用ID
+
+3. 可维护性改善
+   ✅ 代理服务集中管理API调用
+   ✅ 便于后续升级和维护
+
+4. 可扩展性优化
+   ✅ 代理服务可添加中间处理逻辑
+   ✅ 易于实现缓存、日志、监控等功能
+
+========================================
+代码验证结果
+========================================
+
+✅ difyProxyService.js - 语法检查通过
+✅ index.js - 语法检查通过
+✅ index.html - HTML结构正确
+
+所有文件编码和格式正确，无语法错误。
+
+========================================
+后续建议
+========================================
+
+1. 测试建议
+   - 在不同浏览器中测试URL参数解析
+   - 测试代理服务的各个API端点
+   - 测试流式数据处理
+   - 测试错误处理和超时机制
+
+2. 优化建议
+   - 添加请求重试机制
+   - 实现本地缓存（会话、参数等）
+   - 添加更详细的错误日志
+   - 实现离线模式
+
+3. 扩展建议
+   - 根据dify_jetop.md添加更多API功能
+   - 实现对话历史的本地存储
+   - 添加用户偏好设置功能
+   - 实现多语言支持
+
+========================================
+文件清单
+========================================
+
+新增文件：
+  • assets/js/difyProxyService.js (代理服务模块)
+  • .env (环境配置)
+  • MIGRATION_GUIDE.md (改造指南)
+  • 改造总结.txt (本文件)
+
+修改文件：
+  • index.html (脚本引用)
+  • assets/js/index.js (核心逻辑改造)
+
+保持不变：
+  • assets/css/index.css
+  • assets/js/contractLocator.js
+  • assets/js/html-docx.js
+  • dify_jetop.md (参考文档)
+  • index.html (其他结构)
+
+========================================
+完成状态：✅ 改造完成
+========================================

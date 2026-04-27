@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>质保文件审查系统</title>
+    <!-- 后台服务配置 -->
+    <script>
+        // 后台代理服务地址配置
+        window.CONFIG = {
+            // Dify 代理服务地址
+            DIFY_PROXY_URL: 'https://test1.tepc.cn/jetopcms/KS/DifyWorkflowHandler.ashx',
+            // 请求超时时间（毫秒）
+            REQUEST_TIMEOUT: 30000
+        };
+    </script>
+    <link rel="stylesheet" href="./assets/css/bootstrap.min.css">
+    <link rel="stylesheet" href="./assets/css/font-awesome.min.css">
+    <link rel="stylesheet" href="./assets/css/index.css">
+    <!-- 引入Split.js库用于面板调整 -->
+    <script src="./assets/libs/split.min.js"></script>
+</head>
+<body>
+    <div class="main-container">
+        <!-- 新增工具栏移到最顶部 -->
+        <div class="toolbar">
+            <div class="toolbar-title">
+                <i class="fas fa-clipboard-check"></i>
+                质保文件审查系统
+            </div>
+            <div class="toolbar-filename" id="current-filename">未选择文件</div>
+             <button class="toolbar-btn" id="history-btn">
+                 <i class="fas fa-history"></i> 历史记录
+             </button>
+             <button class="toolbar-btn toolbar-btn-audit" id="audit-btn" disabled>
+                 <i class="fas fa-search"></i> 审核
+             </button>
+        </div>
+        <div class="content-wrapper">
+            <div class="split" id="split-container">
+                <div class="center-panel">
+                    <div class="panel-header">
+                        <span><i class="fas fa-file-alt"></i> 文件预览</span>
+                        <div class="search-container" style="position: relative; display: flex; align-items: center;">
+                            <input type="text" id="search-input" placeholder="在文档中查找...">
+                            <button class="panel-header-btn" id="search-btn">
+                                <i class="fas fa-search"></i>
+                            </button>
+                            <button class="panel-header-btn" id="clear-search-btn" style="display: none;">
+                                <i class="fas fa-times"></i>
+                            </button>
+                            <!-- 在这里添加重新上传按钮 -->
+                            <button class="panel-header-btn" id="reupload-btn" style="margin-left: 5px;" title="上传新文档">
+                                <i class="fas fa-upload"></i>
+                            </button>
+                            <!-- 在这里添加导出按钮 -->
+                            <button class="panel-header-btn" id="export-btn" disabled style="margin-left: 5px;">
+                                <i class="fas fa-file-word"></i> 导出DOCX
+                            </button>
+                        </div>
+                    </div>
+                    <div class="docx-container" id="docx-container">
+                        <!-- 拖拽上传占位区 -->
+                        <div class="upload-dropzone" id="upload-dropzone">
+                            <i class="fas fa-cloud-upload-alt upload-icon"></i>
+                            <h3>点击或拖拽文件到此处上传</h3>
+                            <p>支持 .docx 和 .pdf 格式文档</p>
+                            <button class="btn-upload-trigger">
+                                <i class="fas fa-folder-open"></i> 选择本地文件
+                            </button>
+                        </div>
+                    </div>
+                </div>
+                <div class="right-panel" id="right-panel">
+                    <div class="panel-header">
+                        <span><i class="fas fa-comments"></i> AI审核内容</span>
+                        <div style="display: flex; align-items: center; gap: 10px;">
+                            <span style="font-size: 12px; color: #f72585; font-weight: bold;">(内容AI生成，请仔细辨别)</span>
+                        </div>
+                    </div>
+                    <div class="audit-content" id="audit-result">
+                        <div class="summary-cards">
+                            <div class="summary-card high-risk">
+                                <div class="count">0</div>
+                                <div class="label">高风险点</div>
+                            </div>
+                            <div class="summary-card low-risk">
+                                <div class="count">0</div>
+                                <div class="label">中低风险点</div>
+                            </div>
+                            <div class="summary-card suggestion">
+                                <div class="count">0</div>
+                                <div class="label">建议</div>
+                            </div>
+                        </div>
+                        <!-- 简洁的审核结果提示 -->
+                        <div class="simple-placeholder">
+                            <i class="fas fa-clipboard-check"></i>
+                            <p>审核结果将显示在此处</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <!-- 引入JSZip库，docx-preview依赖 -->
+    <script src="./assets/libs/jszip.min.js"></script>
+    <!-- 引入docx-preview库 -->
+    <script src="./assets/libs/docx-preview.min.js"></script>
+    <!-- 引入html-docx-js库 -->
+    <script src="./assets/js/html-docx.js"></script>
+    <!-- 引入FileSaver.js库 -->
+    <script src="./assets/libs/FileSaver.min.js"></script>
+    <!-- 引入文件定位器 -->
+    <script src="./assets/js/contractLocator.js"></script>
+    
+    <!-- 引入SparkMD5库用于计算文件MD5值 -->
+    <script src="./assets/libs/spark-md5.min.js"></script>
+    <!-- 引入marked.js库用于markdown渲染 -->
+    <script src="./assets/libs/marked.min.js"></script>
+    <script>
+        // 全局调试模式
+        window.DEBUG = false;
+
+        /**
+         * 全局调试日志输出
+         */
+        window.log = function(...args) {
+            if (window.DEBUG) {
+                console.log(...args);
+            }
+        };
+
+        // 配置marked.js选项以支持所有常用的Markdown功能
+        marked.setOptions({
+            gfm: true, // 启用GitHub Flavored Markdown
+            breaks: true, // 支持换行符
+            smartLists: true, // 智能列表
+            smartypants: true, // 智能标点符号
+            mangle: true, // 混淆电子邮件地址
+            headerIds: true, // 为标题生成ID
+            async: false
+        });
+        
+        // 自定义处理函数，在marked解析前先处理引用标识
+        function renderWithCitations(text) {
+            log('renderWithCitations 原始文本:', text);
+            // 处理脚注引用，例如 [^1.基坑工程概况和特点：中未包含这些关键信息]
+            let processedText = text.replace(/\[\^([^\]]+)\]/g, '<a href="#" class="locate-link footnote-ref" data-clause="$1" title="脚注：$1"><i class="fas fa-hashtag"></i></a>');
+            // 处理参考文献引用，例如 [GB50497-2019 建筑基坑工程监测技术标准]
+            processedText = processedText.replace(/\[([^\]]+)\]/g, '<a href="#" class="locate-link citation-ref" data-clause="$1" title="引用：$1"><i class="fas fa-quote-right"></i></a>');
+            log('处理后的文本:', processedText); // 添加调试日志
+            return processedText;
+        }
+        
+        // 添加一个测试函数，用于验证渲染功能
+        function testCitationRendering() {
+            const testText = '缺少部分关键信息，基坑周长、面积、开挖深度、基坑支护设计安全等级、基坑设计使用年限等未明确提及[^1.基坑工程概况和特点：中未包含这些关键信息]';
+            log('=== 开始测试引用渲染 ===');
+            log('测试文本:', testText);
+            
+            const processedText = renderWithCitations(testText);
+            log('处理后的文本:', processedText);
+            
+            const renderedText = marked.parse(processedText);
+            log('Marked渲染后的HTML:', renderedText);
+            
+            // 直接调用displayAuditResult测试
+            const testResult = {
+                "result": {
+                    "issues": [testText],
+                    "unfavorableClauses": [],
+                    "suggestions": ["建议补充基坑周长、面积、开挖深度、基坑支护设计安全等级、基坑设计使用年限等关键信息，以符合相关规范要求[GB50497-2019 建筑基坑工程监测技术标准]。"]
+                },
+                "status": "success"
+            };
+            displayAuditResult(testResult);
+            
+            alert('测试完成！请查看右侧审核内容区域，确认引用标识是否正确渲染。');
+        }
+        
+        // 添加一个函数来初始化引用链接的点击事件
+        function initializeCitationLinks() {
+            log('初始化引用链接事件');
+            const locateLinks = document.querySelectorAll('.locate-link');
+            locateLinks.forEach(link => {
+                link.addEventListener('click', function(e) {
+                    e.preventDefault();
+                    const clauseText = this.getAttribute('data-clause');
+                    log('点击引用链接，条款内容:', clauseText);
+                    
+                    // 调用文件定位功能
+                    if (typeof contractLocator !== 'undefined') {
+                        contractLocator.locateClause(decodeURIComponent(clauseText));
+                    } else {
+                        console.error('ContractLocator 未初始化');
+                    }
+                });
+            });
+        }
+    </script>
+    
+    <!-- 引入Dify代理服务与本地缓存服务 -->
+    <script src="./assets/js/difyProxyService.js?v=2"></script>
+    <script src="./assets/js/store.js?v=2"></script>
+    
+    <!-- 历史记录侧边栏 -->
+    <div id="history-sidebar" class="history-sidebar">
+        <div class="history-header">
+            <h3><i class="fas fa-history"></i> 历史记录</h3>
+            <button id="close-history" class="close-btn">&times;</button>
+        </div>
+        <div id="history-list" class="history-list">
+            <!-- 历史项将通过 JS 动态生成 -->
+            <div class="empty-history">
+                <i class="fas fa-folder-open"></i>
+                <p>暂无历史记录</p>
+            </div>
+        </div>
+        <div class="history-footer">
+            <button id="clear-history" class="clear-btn">清空所有记录</button>
+        </div>
+    </div>
+    <div id="history-overlay" class="history-overlay"></div>
+
+    <!-- 引入主业务逻辑 -->
+    <script src="./assets/js/index.js?v=2"></script>
+</body>
+</html>
