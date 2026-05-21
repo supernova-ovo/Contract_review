@@ -931,23 +931,17 @@ async function auditContract(file) {
             if (workflowResult.data && workflowResult.data.outputs) {
                 // 如果outputs是字符串，尝试解析为JSON
                 if (typeof workflowResult.data.outputs === 'string') {
-                    const parsedResult = JSON.parse(workflowResult.data.outputs);
-                    return parsedResult.contractAnalysis || parsedResult;
+                    let cleanStr = workflowResult.data.outputs.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+                    return JSON.parse(cleanStr);
                 }
                 // 如果outputs是对象，直接使用
                 else if (typeof workflowResult.data.outputs === 'object') {
-                    return workflowResult.data.outputs.contractAnalysis || workflowResult.data.outputs;
+                    return workflowResult.data.outputs;
                 }
             }
             
-            // 如果没有找到outputs，尝试从整个响应中查找contractAnalysis
-            if (workflowResult.contractAnalysis) {
-                return workflowResult.contractAnalysis;
-            }
-            
-            // 如果没有找到contractAnalysis，尝试解析整个响应
-            const parsedResult = JSON.parse(JSON.stringify(workflowResult));
-            return parsedResult.contractAnalysis || parsedResult;
+            // 如果没有找到outputs，返回整个响应对象
+            return workflowResult;
         } catch (parseError) {
             console.error("JSON解析失败:", parseError);
             // 如果解析失败，返回原始响应
@@ -977,13 +971,15 @@ function displayAuditResult(result) {
         console.error('[App] auditResultContainer 为空，无法显示结果');
         return;
     }
-    // 如果result是字符串，则尝试解析为JSON对象
+
+    // 第一步：如果result是字符串，则尝试解析为JSON对象
     if (typeof result === 'string') {
         try {
-            result = JSON.parse(result);
+            // 先尝试清理可能存在的 markdown json 代码块标记
+            let cleanStr = result.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+            result = JSON.parse(cleanStr);
         } catch (e) {
             console.error('Failed to parse result as JSON:', e);
-            // 如果解析失败，创建一个包含错误信息的对象
             result = {
                 issues: [`审核结果解析失败: ${e.message}`],
                 unfavorableClauses: [],
@@ -993,13 +989,64 @@ function displayAuditResult(result) {
         }
     }
     
-    // 检查是否存在contractAnalysis属性，如果存在则使用它
-    if (result && result.contractAnalysis) {
-        result = result.contractAnalysis;
+    // 第二步：寻找包含 JSON 字符串的字段（如 contractAnalysis, text, output 等）并解析
+    if (result && typeof result === 'object') {
+        for (const key in result) {
+            if (typeof result[key] === 'string' && (result[key].includes('"contractAnalysis"') || result[key].includes('"issues"'))) {
+                try {
+                    let cleanStr = result[key].replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+                    let parsed = JSON.parse(cleanStr);
+                    if (parsed && (parsed.contractAnalysis || parsed.standardValidityReview || parsed.issues)) {
+                        result = parsed; // 用解析出来的内部对象覆盖整个 result
+                        console.log(`[App] 成功从 result.${key} 中提取并解析出真实的审查结果对象`);
+                        break;
+                    }
+                } catch(e) {
+                    // 静默失败，继续尝试
+                }
+            }
+        }
     }
+
+    // 第三步：提取规范有效性审查数据
+    let standardValidityReview = null;
+    if (result && result.standardValidityReview) {
+        if (typeof result.standardValidityReview === 'string') {
+            try {
+                let cleanStr = result.standardValidityReview.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+                standardValidityReview = JSON.parse(cleanStr);
+            } catch(e) {}
+        } else {
+            standardValidityReview = result.standardValidityReview;
+        }
+    }
+
+    // 第四步：扁平化合同风险分析数据
+    if (result && result.contractAnalysis) {
+        let caData = result.contractAnalysis;
+        if (typeof caData === 'string') {
+            try {
+                let cleanStr = caData.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+                caData = JSON.parse(cleanStr);
+            } catch(e) {}
+        }
+        
+        // 如果内部还有 standardValidityReview 且刚才没提取到
+        if (caData && caData.standardValidityReview && !standardValidityReview) {
+            standardValidityReview = caData.standardValidityReview;
+        }
+        // 真正扁平化
+        if (caData && caData.contractAnalysis) {
+            result = caData.contractAnalysis;
+        } else if (caData && typeof caData === 'object') {
+            result = caData;
+        }
+    }
+
+
     
     // 清除现有审核结果
-    const existingItems = auditResultContainer.querySelectorAll('.audit-item, .simple-placeholder, .consolidated-section, h5');
+    const existingItems = auditResultContainer.querySelectorAll('.audit-item, .simple-placeholder, .consolidated-section, h5, .standard-review-section');
     existingItems.forEach(item => item.remove());
     
     // 更新统计卡片
@@ -1024,11 +1071,123 @@ function displayAuditResult(result) {
     }
     
     
-    // 显示审核结果
-    if (result && ((result.issues && result.issues.length > 0) || 
+    const hasContractAnalysis = result && ((result.issues && result.issues.length > 0) || 
               (result.unfavorableClauses && result.unfavorableClauses.length > 0) || 
               (result.suggestions && result.suggestions.length > 0) || 
-              (result.clauseRevisions && result.clauseRevisions.length > 0))) {
+              (result.clauseRevisions && result.clauseRevisions.length > 0));
+              
+    const hasStandardReview = standardValidityReview && standardValidityReview.length > 0;
+
+    // 显示审核结果
+    if (hasContractAnalysis || hasStandardReview) {
+        
+        // --- 新增：将规范有效性审查放在最上面并做成可折叠 ---
+        if (hasStandardReview) {
+            const standardWrapper = document.createElement('div');
+            standardWrapper.className = 'consolidated-section standard-review-wrapper';
+            standardWrapper.style.marginBottom = '20px';
+            
+            // 创建可折叠的标题
+            const standardHeader = document.createElement('div');
+            standardHeader.className = 'section-header';
+            standardHeader.style.cssText = `
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+                cursor: pointer;
+                padding: 10px 15px;
+                margin: -15px -15px 15px -15px;
+                border-bottom: 1px solid #dee2e6;
+                background: #f8f9fa;
+                font-weight: 600;
+                font-size: 16px;
+                color: #495057;
+            `;
+            let totalStandards = standardValidityReview.length;
+            let passedStandards = 0;
+            let failedStandards = 0;
+            
+            standardValidityReview.forEach(item => {
+                if (item.isCurrent === '否' || (item.isCurrent && item.isCurrent.includes('复核'))) {
+                    failedStandards++;
+                } else {
+                    passedStandards++;
+                }
+            });
+            
+            standardHeader.innerHTML = `
+                <div style="display: flex; align-items: center; gap: 10px;">
+                    <span><i class="fas fa-book"></i>规范有效性审查</span>
+                    <span style="font-size: 13px; font-weight: normal; color: #6c757d;">
+                        (共 ${totalStandards} 项：<span style="color: #28a745;">有效 ${passedStandards}</span>，<span style="color: #dc3545;">失效/需复核 ${failedStandards}</span>)
+                    </span>
+                </div>
+            `;
+            
+            const stdToggleIcon = document.createElement('i');
+            stdToggleIcon.className = 'fas fa-chevron-up toggle-icon';
+            stdToggleIcon.style.transition = 'transform 0.3s ease';
+            standardHeader.appendChild(stdToggleIcon);
+            
+            standardWrapper.appendChild(standardHeader);
+            
+            const standardSection = document.createElement('div');
+            standardSection.className = 'standard-review-section';
+            
+            let tableHTML = `
+                <table class="standard-table">
+                    <thead>
+                        <tr>
+                            <th>规范代码</th>
+                            <th>规范名称</th>
+                            <th>是否有效</th>
+                            <th>最新替代标准</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+            `;
+            
+            standardValidityReview.forEach(item => {
+                let statusClass = 'status-current';
+                let statusText = item.isCurrent;
+                
+                if (item.isCurrent === '否') {
+                    statusClass = 'status-expired';
+                    statusText = '否';
+                } else if (item.isCurrent === '是') {
+                    statusText = '是';
+                } else if (item.isCurrent && item.isCurrent.includes('复核')) {
+                    statusClass = 'status-review';
+                    statusText = '需复核';
+                }
+                
+                tableHTML += `
+                    <tr>
+                        <td>${item.standardCode || '-'}</td>
+                        <td>${item.standardName || '-'}</td>
+                        <td><span class="status-badge ${statusClass}">${statusText || '-'}</span></td>
+                        <td>${item.currentStandard || '-'}</td>
+                    </tr>
+                `;
+            });
+            
+            tableHTML += `
+                    </tbody>
+                </table>
+            `;
+            
+            standardSection.innerHTML = tableHTML;
+            standardWrapper.appendChild(standardSection);
+            auditResultContainer.appendChild(standardWrapper);
+            
+            // 添加折叠/展开功能
+            standardHeader.addEventListener('click', function() {
+                const isCollapsed = standardSection.style.display === 'none';
+                standardSection.style.display = isCollapsed ? 'block' : 'none';
+                stdToggleIcon.className = isCollapsed ? 'fas fa-chevron-up toggle-icon' : 'fas fa-chevron-down toggle-icon';
+            });
+        }
+        // --- 规范有效性审查结束 ---
         
         // 整合显示问题、不利条款和修改建议（文本样式）
         const consolidatedSection = document.createElement('div');
@@ -1165,8 +1324,12 @@ function displayAuditResult(result) {
         }
         
         // 将内容容器添加到整合区域
-        consolidatedSection.appendChild(contentContainer);
-        auditResultContainer.appendChild(consolidatedSection);
+        if ((result.issues && result.issues.length > 0) || 
+            (result.unfavorableClauses && result.unfavorableClauses.length > 0) || 
+            (result.suggestions && result.suggestions.length > 0)) {
+            consolidatedSection.appendChild(contentContainer);
+            auditResultContainer.appendChild(consolidatedSection);
+        }
         
         // 添加折叠/展开功能
         sectionHeader.addEventListener('click', function() {
@@ -1222,6 +1385,7 @@ function displayAuditResult(result) {
                 auditResultContainer.appendChild(revisionElement);
             });
         }
+        // 原规范有效性审查代码已移动至上方
     } else {
         // 如果没有审核结果，显示提示信息
         const noResultElement = document.createElement('div');
